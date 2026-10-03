@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>SZKHUB Protected Script</title>
+<style>
+:root{box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px);--bg:#000;--card:#0b0b0b;--text:#fff;--muted:#bdbdbd;--accent:#fff;--code:#1a1a1a}
+*{box-sizing:border-box}
+html,body{margin:0;min-height:100%}
+body{background:var(--bg);color:var(--text);font-family:system-ui,-apple-system,"Segoe UI",sans-serif;min-height:100vh;display:flex;align-items:center;justify-content:center;padding:24px}
+.card{background:var(--card);max-width:560px;width:100%;border-radius:16px;overflow:hidden;border:1px solid #fff;box-shadow:0 10px 40px rgba(255,255,255,.08)}
+.card img{display:block;width:100%;height:auto;filter:grayscale(1)}
+.body{padding:24px 28px 28px}
+h1{margin:0 0 8px;font-family:Georgia,"Times New Roman",serif;font-style:italic;letter-spacing:.08em;font-size:1.5rem}
+p{color:var(--muted);line-height:1.5}
+pre{background:var(--code);padding:14px;border-radius:10px;overflow-x:auto;font-size:.85rem;color:var(--text)}
+h3{margin:22px 0 6px;font-size:1.05rem}
+blockquote{margin:14px 0;padding:10px 14px;border-left:4px solid var(--accent);background:var(--code);border-radius:0 10px 10px 0;line-height:1.7}
+.credits b{display:block}
+a.discord{display:inline-block;margin:6px 0 0;border:1px solid #fff;color:#fff;text-decoration:none;font-weight:600;border-radius:10px;padding:10px 18px}
+a.discord:hover{background:#fff;color:#000}
+button{background:#fff;color:#000;font-weight:600;border:0;border-radius:10px;padding:10px 18px;font-size:1rem;cursor:pointer}
+</style>
+</head>
+<body>
+<div class="card">
+  <img src="/bg.jpg" alt="SZKHUB">
+  <div class="body">
+    <h1>🛡️ SZKHUB PROTECTED SCRIPT</h1>
+    <p>Este enlace está protegido por <b>SZKHUB</b> y está diseñado para ser ejecutado directamente desde un script.</p>
+    <blockquote>
+      🌐 <b>Status:</b> ONLINE<br>
+      🔑 <b>Access:</b> KEYLESS — Sin Key<br>
+      🎮 <b>Game:</b> Duels — Murderers vs Sheriff
+    </blockquote>
+    <p>Si llegaste a esta página desde un navegador, no hay contenido disponible para visualizar directamente.</p>
+    <h3>🚀 ¿Cómo usarlo?</h3>
+    <p>Copia el siguiente código y ejecútalo desde tu executor para iniciar el script correctamente.</p>
+    <pre id="code">loadstring(game:HttpGet("https://TUDOMINIO.com/script"))()</pre>
+    <button onclick="copiar()" id="btn">Copiar</button>
+    <h3>💬 DISCORD</h3>
+    <a class="discord" href="https://discord.gg/gRzA4bsTxv" target="_blank" rel="noopener">Unirse al Discord</a>
+    <h3>👑 CREDITS</h3>
+    <p class="credits"><b>SZK</b><b>JEFFSZK</b><b>YISUSHUB — OBFUSCATOR</b></p>
+    <blockquote>Gracias por utilizar SZKHUB. ❤️</blockquote>
+  </div>
+</div>
+<script>
+function copiar(){
+  var t=document.getElementById('code').textContent;
+  try{navigator.clipboard.writeText(t)}catch(e){}
+  var b=document.getElementById('btn');b.textContent='¡Copiado!';
+  setTimeout(function(){b.textContent='Copiar'},1500);
+}
+</script>
+</body>
+</html>
