@@ -7,7 +7,7 @@ local LocalPlayer = Players.LocalPlayer
 
 local Lib = {}
 
-Lib.Version = "1.2.0"
+Lib.Version = "1.0.0"
 Lib.CacheFolder = "STARZKUI_cache"
 
 local THEME_KEYS = { "Background", "Sidebar", "Element", "Hover", "Stroke", "Accent", "Text", "SubText", "OnAccent" }
@@ -20,7 +20,6 @@ local function sameColor(a, b)
     return math.abs(a.R - b.R) < 0.002 and math.abs(a.G - b.G) < 0.002 and math.abs(a.B - b.B) < 0.002
 end
 
--- Acepta: Color3, "#RRGGBB", "RRGGBB", "#RGB", "0xRRGGBB", "255,0,120", {255,0,120}, {R=..,G=..,B=..}, 0xRRGGBB
 local function ToColor(v, fallback)
     local t = typeof(v)
     if t == "Color3" then
@@ -130,14 +129,10 @@ end
 
 local PanelT = 0
 
--- ============================================================
--- IDIOMAS (es / en)
--- ============================================================
 local Language = "es"
 local LangListeners = {}
 local Translatable = setmetatable({}, { __mode = "k" })
 
--- Las llaves están en inglés; el valor es la traducción.
 local Strings = {
     en = {},
     es = {
@@ -164,7 +159,6 @@ local function Upper(s)
     return s
 end
 
--- Acepta string, { es = "...", en = "..." } o function() return "..." end
 local function Tr(text)
     local ty = type(text)
     if ty == "table" then
@@ -200,10 +194,7 @@ local function SetText(label, text)
     Translatable[label] = IsTranslatable(text) and text or nil
 end
 
--- ============================================================
--- IMÁGENES: IDs de Roblox, rbxassetid://, URLs y nombres registrados
--- ============================================================
-local IconRegistry = {}
+local LegacyIcons = {}
 local ImageCache = {}
 
 local function Hash(s)
@@ -239,7 +230,6 @@ local function IdFromText(s)
         or s:match("^(%d+)[\r\n]")
 end
 
--- Descarga una URL: si es imagen la guarda en caché local, si es texto con un ID lo usa.
 local function FetchRemote(url)
     local body = HttpGet(url)
     if not body then return nil end
@@ -272,16 +262,17 @@ local function FetchRemote(url)
     return nil
 end
 
--- cb(asset) se llama cuando el asset está listo (al instante si es un ID, después si es una URL)
 local function ResolveImage(src, cb)
     if src == nil or src == "" then cb("") return end
     if type(src) == "number" then cb("rbxassetid://" .. math.floor(src)) return end
     if type(src) ~= "string" then cb("") return end
 
     src = src:gsub("^%s+", ""):gsub("%s+$", "")
-    local reg = IconRegistry[src:lower()]
-    if reg then src = reg.Src end
-    if type(src) == "number" then cb("rbxassetid://" .. math.floor(src)) return end
+    local leg = LegacyIcons[src]
+    if leg ~= nil and leg ~= src then
+        ResolveImage(leg, cb)
+        return
+    end
 
     if src:match("^%d+$") then cb("rbxassetid://" .. src) return end
 
@@ -316,25 +307,206 @@ local function SetImage(obj, src, prop)
     end)
 end
 
-function Lib:AddIcon(name, src, tint)
-    assert(type(name) == "string", "AddIcon: name debe ser string")
-    IconRegistry[string.lower(name)] = { Src = src, Tint = tint ~= false }
-end
+local IconPacks = {}
+local IconPackState = {}
+local PackWaiters = {}
+local DefaultIconType = "szk2"
+Lib.IconsType = DefaultIconType
+Lib.IconPacks = IconPacks
 
-function Lib:AddIcons(map, tint)
-    for k, v in pairs(map) do Lib:AddIcon(k, v, tint) end
-end
-
-Lib:AddIcons({
+local IconPackURLs = {
     szk1 = "https://raw.githubusercontent.com/SZKHUB/SZKSCRIPT/refs/heads/main/NEWICONS1",
     szk2 = "https://raw.githubusercontent.com/SZKHUB/SZKSCRIPT/refs/heads/main/NEWICON2",
     szk3 = "https://raw.githubusercontent.com/SZKHUB/SZKSCRIPT/refs/heads/main/NEWICON3",
     szk4 = "https://raw.githubusercontent.com/SZKHUB/SZKSCRIPT/refs/heads/main/NEWICONS4",
     szk5 = "https://raw.githubusercontent.com/SZKHUB/SZKSCRIPT/refs/heads/main/NEWICON5",
     szk6 = "https://raw.githubusercontent.com/SZKHUB/SZKSCRIPT/refs/heads/main/NEWICON6",
-})
+}
 
--- ============================================================
+local LegacySources = {
+    "https://raw.githubusercontent.com/SZKHUB/SZKSCRIPT/refs/heads/main/OLDICONS1",
+    "https://raw.githubusercontent.com/SZKHUB/SZKSCRIPT/refs/heads/main/OLDICONS2",
+    "https://raw.githubusercontent.com/SZKHUB/SZKSCRIPT/refs/heads/main/OLDICONS3",
+    "https://raw.githubusercontent.com/SZKHUB/SZKSCRIPT/refs/heads/main/OLDICONS4",
+}
+
+local function FirePack(name)
+    local list = PackWaiters[name]
+    PackWaiters[name] = nil
+    if list then
+        for _, fn in ipairs(list) do task.spawn(fn) end
+    end
+end
+
+local function WaitPack(name, fn)
+    PackWaiters[name] = PackWaiters[name] or {}
+    table.insert(PackWaiters[name], fn)
+end
+
+local function RunRemoteTable(url)
+    local src = HttpGet(url)
+    if not src then return nil end
+    local load = loadstring or loadstring_
+    if not load then return nil end
+    local fn = load(src)
+    if type(fn) ~= "function" then return nil end
+    local data = fn()
+    if type(data) == "table" then return data end
+    return nil
+end
+
+local function LoadPack(name)
+    if IconPacks[name] or IconPackState[name] or not IconPackURLs[name] then return end
+    IconPackState[name] = "loading"
+    task.spawn(function()
+        local ok, data = pcall(RunRemoteTable, IconPackURLs[name])
+        if ok and data then
+            IconPacks[name] = data
+            IconPackState[name] = "ready"
+        else
+            IconPackState[name] = "failed"
+        end
+        FirePack(name)
+    end)
+end
+
+task.spawn(function()
+    for _, url in ipairs(LegacySources) do
+        pcall(function()
+            local data = RunRemoteTable(url)
+            if data then
+                for k, v in pairs(data) do LegacyIcons[k] = v end
+            end
+        end)
+    end
+end)
+
+local function ParseIconString(str)
+    if type(str) == "string" then
+        local i = str:find(":", 1, true)
+        if i then return str:sub(1, i - 1), str:sub(i + 1) end
+    end
+    return nil, str
+end
+
+local function LookupIcon(source, depth)
+    depth = depth or 0
+    if depth > 5 or source == nil then return nil end
+    if type(source) == "number" then return { Src = source } end
+    if type(source) ~= "string" or source == "" then return nil end
+
+    local low = source:lower()
+    if source:match("^%d+$") or low:find("^rbxassetid://") or low:find("^rbxthumb://")
+        or low:find("^rbxasset://") or low:find("^rbxgameasset://") or low:find("^https?://") then
+        return { Src = source }
+    end
+
+    local t, n = ParseIconString(source)
+    t = t or DefaultIconType
+
+    local pack = IconPacks[t]
+    if pack then
+        local icons = pack.Icons or pack
+        local sheets = pack.Spritesheets or {}
+        local data = icons[n]
+        if type(data) == "string" or type(data) == "number" then
+            return { Src = data }
+        elseif type(data) == "table" then
+            local img = data.Image
+            if type(img) == "number" then
+                img = sheets[tostring(img)] or sheets[img] or img
+            end
+            return { Src = img, RectSize = data.ImageRectSize, RectOffset = data.ImageRectPosition, Parts = data.Parts }
+        end
+    end
+
+    local legacy = LegacyIcons[source]
+    if legacy ~= nil and legacy ~= source then
+        local found = LookupIcon(legacy, depth + 1)
+        if found then return found end
+    end
+
+    if not pack and IconPackURLs[t] and IconPackState[t] ~= "failed" then
+        LoadPack(t)
+        return nil, t
+    end
+
+    return nil
+end
+
+function Lib:AddIconPack(name, source)
+    assert(type(name) == "string", "AddIconPack: name debe ser string")
+    if type(source) == "table" then
+        IconPacks[name] = source
+        IconPackState[name] = "ready"
+        FirePack(name)
+    elseif type(source) == "string" then
+        IconPackURLs[name] = source
+        IconPacks[name] = nil
+        IconPackState[name] = nil
+    end
+end
+
+function Lib:LoadIconPack(name)
+    LoadPack(name)
+end
+
+function Lib:AddIcons(packName, iconsData)
+    if type(packName) ~= "string" or type(iconsData) ~= "table" then return end
+    if not IconPacks[packName] then
+        IconPacks[packName] = { Icons = {}, Spritesheets = {} }
+    end
+    local pack = IconPacks[packName]
+    pack.Icons = pack.Icons or {}
+    pack.Spritesheets = pack.Spritesheets or {}
+
+    for iconName, value in pairs(iconsData) do
+        if type(value) == "number" then
+            local id = "rbxassetid://" .. tostring(value)
+            pack.Icons[iconName] = { Image = id, ImageRectSize = Vector2.new(0, 0), ImageRectPosition = Vector2.new(0, 0) }
+            pack.Spritesheets[id] = id
+        elseif type(value) == "string" then
+            pack.Icons[iconName] = { Image = value, ImageRectSize = Vector2.new(0, 0), ImageRectPosition = Vector2.new(0, 0) }
+            pack.Spritesheets[value] = value
+        elseif type(value) == "table" and value.Image then
+            local id = value.Image
+            if type(id) == "number" then id = "rbxassetid://" .. tostring(id) end
+            pack.Icons[iconName] = {
+                Image = id,
+                ImageRectSize = value.ImageRectSize,
+                ImageRectPosition = value.ImageRectPosition,
+                Parts = value.Parts,
+            }
+            pack.Spritesheets[id] = id
+        end
+    end
+    IconPackState[packName] = "ready"
+    FirePack(packName)
+end
+
+function Lib:AddIcon(name, src)
+    assert(type(name) == "string", "AddIcon: name debe ser string")
+    LegacyIcons[name] = src
+end
+
+function Lib:SetIconsType(t)
+    if type(t) == "string" then
+        DefaultIconType = t
+        Lib.IconsType = t
+    end
+end
+
+function Lib:GetIconsType()
+    return DefaultIconType
+end
+
+function Lib:GetIconPacks()
+    return IconPacks
+end
+
+function Lib:ResolveIcon(source)
+    return LookupIcon(source)
+end
 
 local function New(class, props, children)
     local o = Instance.new(class)
@@ -431,7 +603,6 @@ local function FluidColors(dim)
     })
 end
 
--- Only used by the open button now
 local function FluidStroke(stroke, dim)
     stroke.Color = Color3.new(1, 1, 1)
     local g = New("UIGradient", { Color = FluidColors(dim), Parent = stroke })
@@ -453,7 +624,7 @@ RunService.RenderStepped:Connect(function()
 end)
 
 local function Icon(name, parent, size, color)
-    color = color or T.Text
+    local cur = color or T.Text
     local holder = New("Frame", {
         Name = "Icon",
         BackgroundTransparency = 1,
@@ -461,25 +632,16 @@ local function Icon(name, parent, size, color)
         Parent = parent,
     })
 
-    -- Icono por imagen: ID de Roblox, rbxassetid://, URL o nombre registrado (szk1..szk6, AddIcon)
-    local reg = type(name) == "string" and IconRegistry[name:lower()] or nil
-    local isImage = reg ~= nil or type(name) == "number"
-        or (type(name) == "string" and (name:find("rbxasset", 1, true) or name:find("^https?://") or name:match("^%d+$")))
-    if isImage then
-        local src = reg and reg.Src or name
-        local tint = (reg == nil) or (reg.Tint ~= false)
-        local img = New("ImageLabel", {
-            BackgroundTransparency = 1, Size = UDim2.fromScale(1, 1),
-            Image = "", ImageColor3 = tint and color or Color3.new(1, 1, 1),
-            ScaleType = Enum.ScaleType.Fit, Parent = holder,
-        })
-        SetImage(img, src, "Image")
-        return holder, function(c)
-            if tint then img.ImageColor3 = c end
-        end
+    local fills, strokes, imgs = {}, {}, {}
+    local forceVector, key = false, name
+    if type(key) == "string" and key:sub(1, 7) == "vector:" then
+        forceVector, key = true, key:sub(8)
     end
 
-    local fills, strokes = {}, {}
+    local function clear()
+        for _, c in ipairs(holder:GetChildren()) do c:Destroy() end
+        fills, strokes, imgs = {}, {}, {}
+    end
 
     local function rect(x, y, w, h, rot, round)
         local f = New("Frame", {
@@ -487,7 +649,7 @@ local function Icon(name, parent, size, color)
             Position = UDim2.fromScale(x, y),
             Size = UDim2.fromScale(w, h),
             Rotation = rot or 0,
-            BackgroundColor3 = color,
+            BackgroundColor3 = cur,
             BorderSizePixel = 0,
             Parent = holder,
         }, { New("UICorner", { CornerRadius = UDim.new(round or 0, 0) }) })
@@ -503,68 +665,123 @@ local function Icon(name, parent, size, color)
             BackgroundTransparency = 1,
             Parent = holder,
         }, { New("UICorner", { CornerRadius = UDim.new(1, 0) }) })
-        local s = New("UIStroke", { Color = color, Thickness = math.max(1.5, size * 0.09), Parent = f })
+        local s = New("UIStroke", { Color = cur, Thickness = math.max(1.5, size * 0.09), Parent = f })
         table.insert(strokes, s)
         return f
     end
 
-    if name == "x" then
-        rect(0.5, 0.5, 0.95, 0.12, 45, 0.5)
-        rect(0.5, 0.5, 0.95, 0.12, -45, 0.5)
-    elseif name == "minus" then
-        rect(0.5, 0.5, 0.8, 0.12, 0, 0.5)
-    elseif name == "grid" then
-        rect(0.28, 0.28, 0.34, 0.34, 0, 0.22)
-        rect(0.72, 0.28, 0.34, 0.34, 0, 0.22)
-        rect(0.28, 0.72, 0.34, 0.34, 0, 0.22)
-        rect(0.72, 0.72, 0.34, 0.34, 0, 0.22)
-    elseif name == "sliders" or name == "settings" then
-        rect(0.5, 0.25, 0.84, 0.1, 0, 0.5)
-        rect(0.5, 0.5, 0.84, 0.1, 0, 0.5)
-        rect(0.5, 0.75, 0.84, 0.1, 0, 0.5)
-        rect(0.30, 0.25, 0.26, 0.26, 0, 1)
-        rect(0.68, 0.5, 0.26, 0.26, 0, 1)
-        rect(0.42, 0.75, 0.26, 0.26, 0, 1)
-    elseif name == "home" then
-        rect(0.5, 0.36, 0.46, 0.46, 45, 0.08)
-        rect(0.5, 0.7, 0.58, 0.44, 0, 0.1)
-    elseif name == "user" then
-        rect(0.5, 0.3, 0.36, 0.36, 0, 1)
-        rect(0.5, 0.78, 0.72, 0.38, 0, 0.5)
-    elseif name == "info" then
-        ring(0.5, 0.5, 0.86)
-        rect(0.5, 0.3, 0.1, 0.1, 0, 1)
-        rect(0.5, 0.58, 0.1, 0.3, 0, 0.5)
-    elseif name == "search" then
-        ring(0.43, 0.43, 0.56)
-        rect(0.8, 0.8, 0.3, 0.1, 45, 0.5)
-    elseif name == "terminal" then
-        rect(0.3, 0.38, 0.34, 0.12, 45, 0.5)
-        rect(0.3, 0.62, 0.34, 0.12, -45, 0.5)
-        rect(0.72, 0.78, 0.3, 0.12, 0, 0.5)
-    elseif name == "tag" then
-        rect(0.5, 0.5, 0.6, 0.6, 45, 0.16)
-        rect(0.5, 0.3, 0.15, 0.15, 0, 1).BackgroundColor3 = T.Element
-    elseif name == "check" then
-        rect(0.3, 0.6, 0.34, 0.13, 45, 0.5)
-        rect(0.6, 0.5, 0.64, 0.13, -45, 0.5)
-    elseif name == "chevron" then
-        rect(0.37, 0.5, 0.52, 0.12, 45, 0.5)
-        rect(0.63, 0.5, 0.52, 0.12, -45, 0.5)
-    elseif name == "lock" then
-        ring(0.5, 0.34, 0.46)
-        rect(0.5, 0.68, 0.72, 0.5, 0, 0.18)
-    elseif name == "globe" then
-        ring(0.5, 0.5, 0.86)
-        rect(0.5, 0.5, 0.86, 0.09, 0, 0.5)
-        rect(0.5, 0.5, 0.09, 0.86, 0, 0.5)
-    else
-        rect(0.5, 0.5, 0.5, 0.5, 0, 0.2)
+    local function drawVector(n)
+        if n == "x" then
+            rect(0.5, 0.5, 0.95, 0.12, 45, 0.5)
+            rect(0.5, 0.5, 0.95, 0.12, -45, 0.5)
+        elseif n == "minus" then
+            rect(0.5, 0.5, 0.8, 0.12, 0, 0.5)
+        elseif n == "grid" then
+            rect(0.28, 0.28, 0.34, 0.34, 0, 0.22)
+            rect(0.72, 0.28, 0.34, 0.34, 0, 0.22)
+            rect(0.28, 0.72, 0.34, 0.34, 0, 0.22)
+            rect(0.72, 0.72, 0.34, 0.34, 0, 0.22)
+        elseif n == "sliders" or n == "settings" then
+            rect(0.5, 0.25, 0.84, 0.1, 0, 0.5)
+            rect(0.5, 0.5, 0.84, 0.1, 0, 0.5)
+            rect(0.5, 0.75, 0.84, 0.1, 0, 0.5)
+            rect(0.30, 0.25, 0.26, 0.26, 0, 1)
+            rect(0.68, 0.5, 0.26, 0.26, 0, 1)
+            rect(0.42, 0.75, 0.26, 0.26, 0, 1)
+        elseif n == "home" then
+            rect(0.5, 0.36, 0.46, 0.46, 45, 0.08)
+            rect(0.5, 0.7, 0.58, 0.44, 0, 0.1)
+        elseif n == "user" then
+            rect(0.5, 0.3, 0.36, 0.36, 0, 1)
+            rect(0.5, 0.78, 0.72, 0.38, 0, 0.5)
+        elseif n == "info" then
+            ring(0.5, 0.5, 0.86)
+            rect(0.5, 0.3, 0.1, 0.1, 0, 1)
+            rect(0.5, 0.58, 0.1, 0.3, 0, 0.5)
+        elseif n == "search" then
+            ring(0.43, 0.43, 0.56)
+            rect(0.8, 0.8, 0.3, 0.1, 45, 0.5)
+        elseif n == "terminal" then
+            rect(0.3, 0.38, 0.34, 0.12, 45, 0.5)
+            rect(0.3, 0.62, 0.34, 0.12, -45, 0.5)
+            rect(0.72, 0.78, 0.3, 0.12, 0, 0.5)
+        elseif n == "tag" then
+            rect(0.5, 0.5, 0.6, 0.6, 45, 0.16)
+            rect(0.5, 0.3, 0.15, 0.15, 0, 1).BackgroundColor3 = T.Element
+        elseif n == "check" then
+            rect(0.3, 0.6, 0.34, 0.13, 45, 0.5)
+            rect(0.6, 0.5, 0.64, 0.13, -45, 0.5)
+        elseif n == "chevron" then
+            rect(0.37, 0.5, 0.52, 0.12, 45, 0.5)
+            rect(0.63, 0.5, 0.52, 0.12, -45, 0.5)
+        elseif n == "lock" then
+            ring(0.5, 0.34, 0.46)
+            rect(0.5, 0.68, 0.72, 0.5, 0, 0.18)
+        elseif n == "globe" then
+            ring(0.5, 0.5, 0.86)
+            rect(0.5, 0.5, 0.86, 0.09, 0, 0.5)
+            rect(0.5, 0.5, 0.09, 0.86, 0, 0.5)
+        else
+            rect(0.5, 0.5, 0.5, 0.5, 0, 0.2)
+        end
     end
 
+    local function drawImage(data)
+        local img = New("ImageLabel", {
+            BackgroundTransparency = 1, Size = UDim2.fromScale(1, 1),
+            Image = "", ImageColor3 = cur, ScaleType = Enum.ScaleType.Fit,
+            Parent = holder,
+        })
+        if data.RectSize then
+            img.ImageRectSize = data.RectSize
+            img.ImageRectOffset = data.RectOffset or Vector2.new(0, 0)
+        end
+        ResolveImage(data.Src, function(a) img.Image = a end)
+        table.insert(imgs, img)
+
+        for _, part in ipairs(data.Parts or {}) do
+            local pd = LookupIcon(part)
+            if pd then
+                local pi = New("ImageLabel", {
+                    BackgroundTransparency = 1, Size = UDim2.fromScale(1, 1),
+                    Image = "", ImageColor3 = Color3.new(1, 1, 1),
+                    ScaleType = Enum.ScaleType.Fit, ZIndex = 2, Parent = img,
+                })
+                if pd.RectSize then
+                    pi.ImageRectSize = pd.RectSize
+                    pi.ImageRectOffset = pd.RectOffset or Vector2.new(0, 0)
+                end
+                ResolveImage(pd.Src, function(a) pi.Image = a end)
+            end
+        end
+    end
+
+    local waiting = false
+    local function render()
+        clear()
+        if not forceVector then
+            local data, pending = LookupIcon(key)
+            if data then
+                drawImage(data)
+                return
+            end
+            if pending and not waiting then
+                waiting = true
+                WaitPack(pending, function()
+                    waiting = false
+                    if holder.Parent then render() end
+                end)
+            end
+        end
+        drawVector(key)
+    end
+    render()
+
     return holder, function(c)
+        cur = c
         for _, f in ipairs(fills) do f.BackgroundColor3 = c end
-        for _, s in ipairs(strokes) do s.Color = c end
+        for _, st in ipairs(strokes) do st.Color = c end
+        for _, im in ipairs(imgs) do im.ImageColor3 = c end
     end
 end
 
@@ -627,7 +844,7 @@ local function Lockable(api, row, opt, onLock)
                 SortOrder = Enum.SortOrder.LayoutOrder,
             }),
         })
-        local ic = Icon("lock", overlay, 12, T.SubText)
+        local ic = Icon("vector:lock", overlay, 12, T.SubText)
         ic.LayoutOrder = 1
         local tl = Label(overlay, title or opt.LockedTitle or "Locked", 11, T.SubText, Enum.Font.GothamBold)
         tl.AutomaticSize = Enum.AutomaticSize.X
@@ -747,7 +964,7 @@ local function Attach(obj, container, isPage)
         l.TextTruncate = Enum.TextTruncate.AtEnd
         l.Size = UDim2.new(1, -52, 1, 0)
         l.Position = UDim2.fromOffset(12, 0)
-        local ic, setC = Icon(opt.Icon or "chevron", btn, 13, T.SubText)
+        local ic, setC = Icon(opt.Icon or "vector:chevron", btn, 13, T.SubText)
         ic.AnchorPoint = Vector2.new(1, 0.5)
         ic.Position = UDim2.new(1, -12, 0.5, 0)
         ic.Rotation = -90
@@ -929,7 +1146,7 @@ local function Attach(obj, container, isPage)
         cur.Size = UDim2.new(0.5, -40, 1, 0)
         cur.Position = UDim2.new(0.5, 0, 0, 0)
         cur.TextTruncate = Enum.TextTruncate.AtEnd
-        local chev = Icon("chevron", head, 13, T.SubText)
+        local chev = Icon("vector:chevron", head, 13, T.SubText)
         chev.AnchorPoint = Vector2.new(1, 0.5)
         chev.Position = UDim2.new(1, -12, 0.5, 0)
 
@@ -1116,9 +1333,6 @@ function Lib:SetFont(font)
     EachGuiObject(ApplyFont)
 end
 
--- ============================================================
--- API de idioma
--- ============================================================
 local LANG_ALIAS = {
     spanish = "es", espanol = "es", ["español"] = "es", esp = "es", spa = "es",
     english = "en", ingles = "en", ["inglés"] = "en", eng = "en",
@@ -1155,8 +1369,6 @@ function Lib:OnLanguageChanged(fn)
     end
 end
 
--- Lib:AddTranslations("es", { ["Hello"] = "Hola" })
--- Lib:AddTranslations({ es = { Hello = "Hola" }, en = { Hello = "Hello" } })
 function Lib:AddTranslations(lang, dict)
     if type(lang) == "table" then
         for l, d in pairs(lang) do Lib:AddTranslations(l, d) end
@@ -1168,9 +1380,6 @@ function Lib:AddTranslations(lang, dict)
     for k, v in pairs(dict or {}) do Strings[lang][k] = v end
 end
 
--- ============================================================
--- API de temas
--- ============================================================
 function Lib:AddTheme(theme)
     assert(type(theme) == "table" and type(theme.Name) == "string", "AddTheme: theme.Name is required")
     local colors = Register(theme.Name, theme, Themes.Dark)
@@ -1188,7 +1397,6 @@ function Lib:GetCurrentTheme()
     return ThemeName
 end
 
--- SetTheme("Dark")  |  SetTheme({ Accent = "#FF3366", Background = "#0A0A0C" })  (los colores no indicados se heredan del tema actual)
 function Lib:SetTheme(name)
     if type(name) == "table" then
         local n = name.Name or "Custom"
@@ -1254,7 +1462,7 @@ function Lib:Notify(opt)
     })
     local tx = 0
     if opt.Icon ~= false and opt.Icon ~= "" then
-        local hi = Icon(opt.Icon or "info", head, 11, T.Accent)
+        local hi = Icon(opt.Icon or "vector:info", head, 11, T.Accent)
         hi.AnchorPoint = Vector2.new(0, 0.5)
         hi.Position = UDim2.new(0, 0, 0.5, 0)
         tx = 16
@@ -1387,6 +1595,7 @@ function Lib:CreateWindow(cfg)
     if cfg.Theme then Lib:SetTheme(cfg.Theme) end
     if cfg.Font then Lib:SetFont(cfg.Font) end
     if cfg.Language then Lib:SetLanguage(cfg.Language) end
+    if cfg.IconsType then Lib:SetIconsType(cfg.IconsType) end
     local Window = {}
     local tabs, current = {}, nil
 
@@ -1434,7 +1643,7 @@ function Lib:CreateWindow(cfg)
         Position = UDim2.fromOffset(10, 8), Size = UDim2.fromOffset(24, 24),
         BackgroundColor3 = T.Accent, Parent = top,
     }, { Corner(8) })
-    local lg = Icon(cfg.Icon or "grid", logo, 13, T.OnAccent)
+    local lg = Icon(cfg.Icon or "vector:grid", logo, 13, T.OnAccent)
     lg.AnchorPoint = Vector2.new(0.5, 0.5)
     lg.Position = UDim2.fromScale(0.5, 0.5)
 
@@ -1464,8 +1673,8 @@ function Lib:CreateWindow(cfg)
         b.MouseLeave:Connect(function() Tween(b, 0.15, { BackgroundColor3 = T.Element }) setC(T.SubText) end)
         return b
     end
-    local closeBtn = topButton("x", -10)
-    local minBtn = topButton("minus", -36)
+    local closeBtn = topButton("vector:x", -10)
+    local minBtn = topButton("vector:minus", -36)
 
     local chipHolder = New("Frame", {
         AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -64, 0.5, 0),
@@ -1505,11 +1714,10 @@ function Lib:CreateWindow(cfg)
     if ver == nil then ver = "v1.0" end
     local tg = cfg.Tag
     if tg == nil then tg = "BETA" end
-    if ver then chip("terminal", ver, 1) end
+    if ver then chip("vector:terminal", ver, 1) end
 
-    -- Botón de idioma (al lado de la versión): ES <-> EN
     if cfg.LanguageButton ~= false then
-        local lc, ll = chip("globe", string.upper(Language), 2, true)
+        local lc, ll = chip("vector:globe", string.upper(Language), 2, true)
         lc.MouseEnter:Connect(function() Tween(lc, 0.15, { BackgroundColor3 = T.Hover }) end)
         lc.MouseLeave:Connect(function() Tween(lc, 0.15, { BackgroundColor3 = T.Element }) end)
         lc.MouseButton1Click:Connect(function()
@@ -1520,7 +1728,7 @@ function Lib:CreateWindow(cfg)
         end)
     end
 
-    if tg then chip("tag", tg, 3) end
+    if tg then chip("vector:tag", tg, 3) end
 
     MakeDraggable(top, main)
 
@@ -1624,8 +1832,8 @@ function Lib:CreateWindow(cfg)
             return b
         end
 
-        local yes = cbtn("Yes", "check", 12, true)
-        local no = cbtn("No", "x", 100, false)
+        local yes = cbtn("Yes", "vector:check", 12, true)
+        local no = cbtn("No", "vector:x", 100, false)
 
         yes.MouseButton1Click:Connect(function() Window:Destroy() end)
         no.MouseButton1Click:Connect(function()
@@ -1651,8 +1859,8 @@ function Lib:CreateWindow(cfg)
     })
     local obStroke = Stroke(Color3.new(1, 1, 1), 2)
     obStroke.Parent = openBtn
-    FluidStroke(obStroke) -- the glow stays ONLY on the open button
-    local oi = Icon(cfg.Icon or "grid", openBtn, 18, T.Accent)
+    FluidStroke(obStroke)
+    local oi = Icon(cfg.Icon or "vector:grid", openBtn, 18, T.Accent)
     oi.LayoutOrder = 1
     local ot = Label(openBtn, cfg.Title or "STARZKUI", 14, T.Text, Enum.Font.GothamBold)
     ot.AutomaticSize = Enum.AutomaticSize.X
@@ -1800,7 +2008,7 @@ function Lib:CreateWindow(cfg)
             Size = UDim2.fromOffset(3, 12), BackgroundColor3 = T.Accent,
             BackgroundTransparency = 1, Parent = btn,
         }, { Corner(2) })
-        local ic, setIc = Icon(icon or "grid", btn, 14, T.SubText)
+        local ic, setIc = Icon(icon or "vector:grid", btn, 14, T.SubText)
         ic.AnchorPoint = Vector2.new(0, 0.5)
         ic.Position = UDim2.new(0, 10, 0.5, 0)
         local nm = Label(btn, name, 12, T.SubText)
